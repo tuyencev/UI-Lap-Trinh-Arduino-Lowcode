@@ -1,0 +1,269 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Arduino Dashboard</title>
+    <link rel="stylesheet" href="adminlte.min.css" media="screen,projection">
+  <style>
+    body {
+      background: #f8f9fa;
+      padding: 20px;
+    }
+    .card-sm {
+      padding: 1px;
+      margin-bottom: 10px;
+      background: #fff;
+      border-radius: 6px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+      width: auto;
+    }
+    .highlight {
+      background: #fff3cd !important;
+      color: #856404 !important;
+      font-weight: bold;
+    }
+    #logArea {
+      max-height: 200px;
+      overflow-y: auto;
+      background: #1e1e1e;
+      color: #eee;
+      font-family: monospace;
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container-fluid">
+  <h2 class="mb-4">🔌 Main Dashboard</h2>
+
+  <div class="row g-2 mb-4">
+    <div class="col-md-6">
+      <input id="commandInput" type="text" class="form-control" placeholder="Nhập lệnh gửi (VD: set_pin1-on)">
+    </div>
+    <div class="col-auto">
+      <button class="btn btn-primary" onclick="sendCommand()">Gửi Command </button>
+    </div>
+    <div class="col-auto">
+      <button class="btn btn-success" id="connectBtn">🔗 Kết nối</button>
+    </div>
+  </div>
+
+  <div class="row mb-4">
+    <div class="col-md-6">
+      <h4>📥 Inputs</h4>
+      <div class="row">
+        <div class="col">
+          <table class="table table-bordered table-sm">
+            <thead><tr><th>IN</th><th>Tên</th><th>Trạng thái</th></tr></thead>
+            <tbody id="inputTableLeft"></tbody>
+          </table>
+        </div>
+        <div class="col">
+          <table class="table table-bordered table-sm">
+            <thead><tr><th>IN</th><th>Tên</th><th>Trạng thái</th></tr></thead>
+            <tbody id="inputTableRight"></tbody>
+          </table>
+        </div>
+          <div class="col">
+          <table class="table table-bordered table-sm">
+            <thead><tr><th>IN</th><th>Tên</th><th>Trạng thái</th></tr></thead>
+            <tbody id="inputTablecenter"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <h4>📤 Outputs</h4>
+      <div class="row">
+        <div class="col">
+          <table class="table table-bordered table-sm">
+            <thead><tr><th>OUT</th><th>Tên</th><th>Trạng thái</th><th>Điều Khiển</th></tr></thead>
+            <tbody id="outputTableLeft"></tbody>
+          </table>
+        </div>
+        <div class="col">
+          <table class="table table-bordered table-sm">
+            <thead><tr><th>OUT</th><th>Tên</th><th>Trạng thái</th><th>Điều Khiển</th></tr></thead>
+            <tbody id="outputTableRight"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+ <div class="row mb-4">
+   
+      <div class="col-md-6">
+  <h4>📊 Biến</h4>
+  <div class="row row-cols-2 row-cols-md-4 g-2 mb-4" id="variablesGrid"></div>
+ </div>
+  <div class="col-md-6">
+  <h4>📜 Log</h4>
+  <div id="logArea"></div>
+  <button class="btn btn-secondary btn-sm my-2" onclick="downloadLog()">⬇ Tải log CSV</button>
+    </div>
+  </div>
+  
+
+</div>
+
+<script>
+  let port, reader, writer;
+  let inputs = {}, outputs = {}, variables = {};
+
+  document.getElementById('connectBtn').addEventListener('click', async () => {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+
+      const decoder = new TextDecoderStream();
+      port.readable.pipeTo(decoder.writable);
+      reader = decoder.readable.getReader();
+
+      const encoder = new TextEncoderStream();
+      encoder.readable.pipeTo(port.writable);
+      writer = encoder.writable.getWriter();
+
+      appendLog("✅ Đã kết nối thành công");
+
+     
+      readLoop();
+     setTimeout(() => {
+    setInterval(() => {
+      if (writer) {
+        writer.write("get\n");
+        appendLog("📤 Gửi: get");
+      }
+    }, 1300);
+  }, 1000);
+    } 
+    
+    
+    catch (err) {
+      alert("Lỗi: " + err);
+    }
+  });
+
+  function sendCommand() {
+    const cmd = document.getElementById('commandInput').value.trim();
+    if (writer && cmd) {
+      writer.write(cmd + "\n");
+      appendLog("📤 Gửi: " + cmd);
+      document.getElementById('commandInput').value = '';
+    }
+  }
+
+  async function readLoop() {
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+
+      for (let line of lines) {
+        line = line.trim();
+        if (line.startsWith("IN")) {
+        const m = line.match(/^IN ([A-Z0-9]+) \((.*?)\) = (HIGH|LOW)/i);
+
+          if (m) inputs[m[1]] = { pin:m[1],label: m[2], state: m[3] };
+        
+        } else if (line.startsWith("OUT")) {
+          const m = line.match(/^OUT (\d+) \((.*?)\) = (HIGH|LOW)/);
+          if (m) outputs[m[1]] = { pin:m[1],label: m[2], state: m[3] };
+        
+        } else if (line.includes("=")) {
+          const m = line.match(/^(\w+)\s*=\s*(.+)$/);
+          if (m) variables[m[1]] = m[2];
+        }
+        appendLog("📥 " + line);
+      }
+      render();
+    }
+  }
+
+  function render() {
+    const iEntries = Object.entries(inputs);
+    const oEntries = Object.entries(outputs);
+    const midI = Math.ceil(iEntries.length / 2);
+    const midO = Math.ceil(oEntries.length / 2);
+
+    document.getElementById('inputTableLeft').innerHTML = iEntries.slice(0, 10).map(([i, d]) =>
+      `<tr class="${d.state === 'HIGH' ? 'table-danger' : 'table-success'}"><td>${d.pin}</td><td>${d.label}</td><td>${d.state==='HIGH'?'OFF':'ON'}</td></tr>`).join('');
+
+    document.getElementById('inputTableRight').innerHTML = iEntries.slice(10,20).map(([i, d]) =>
+      `<tr class="${d.state === 'HIGH' ? 'table-danger' : 'table-success'}"><td>${d.pin}</td><td>${d.label}</td><td>${d.state==='HIGH'?'OFF':'ON'}</td></tr>`).join('');
+   document.getElementById('inputTablecenter').innerHTML = iEntries.slice(20,35).map(([i, d]) =>
+      `<tr class="${d.state === 'HIGH' ? 'table-danger' : 'table-success'}"><td>${d.pin}</td><td>${d.label}</td><td>${d.state==='HIGH'?'OFF':'ON'}</td></tr>`).join('');
+
+    document.getElementById('outputTableLeft').innerHTML = oEntries.slice(0, midO).map(([i, d]) =>
+      `<tr class="${d.state === 'HIGH' ? 'table-success' : 'table-danger'}"><td>${d.pin}</td><td>${d.label}</td><td>${d.state}</td>
+      <td><button class="btn btn-sm ${d.state === 'HIGH' ? 'btn-danger' : 'btn-success'} mt-2"
+            onclick="toggleOutput(${i}, '${d.state}')">
+            ${d.state === 'HIGH' ? 'OFF' : 'ON'}
+          </button></td>
+        
+        </tr>`).join('');
+
+    document.getElementById('outputTableRight').innerHTML = oEntries.slice(midO).map(([i, d]) =>
+      `<tr class="${d.state === 'HIGH' ? 'table-success' : 'table-danger'}"><td>${d.pin}</td><td>${d.label}</td><td>${d.state}</td>
+             <td><button class="btn btn-sm ${d.state === 'HIGH' ? 'btn-danger' : 'btn-success'} mt-2"
+            onclick="toggleOutput(${i}, '${d.state}')">
+            ${d.state === 'HIGH' ? 'OFF' : 'ON'}
+          </button></td>
+        </tr>`).join('');
+
+
+    // Variables
+    const varsHtml = Object.entries(variables).map(([k, v]) => {
+      const highlight = ((k.startsWith("time") || k.startsWith("delay")) && parseInt(v) !== 0);
+      return `
+        <div class="col">
+          <div class="card-sm border ${highlight ? 'highlight' : ''}">
+            ${k} = ${v}
+          </div>
+        </div>`;
+    }).join('');
+    document.getElementById('variablesGrid').innerHTML = varsHtml;
+  }
+
+  function toggleOutput(id, currentState) {
+    const cmd = `set_pin${id}-${currentState === 'HIGH' ? 'off' : 'on'}`;
+    if (writer) {
+      writer.write(cmd + "\n");
+      appendLog("📤 Toggle: " + cmd);
+    }
+  }
+let logBuffer = [];
+let logHistory = [];
+
+function appendLog(text) {
+  logBuffer.push(text);
+  logHistory.push(text);
+
+  if (logBuffer.length > 15) logBuffer.shift(); // giữ 5 dòng mới nhất
+  document.getElementById('logArea').innerText = logBuffer.join('\n');
+}
+
+
+  function downloadLog() {
+  const csvContent = "data:text/csv;charset=utf-8," + logHistory.map(l => `"${l.replace(/"/g, '""')}"`).join("\n");
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement("a");
+  link.setAttribute("href", encodedUri);
+  link.setAttribute("download", "arduino_log.csv");
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+</script>
+
+</body>
+</html>
